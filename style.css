@@ -1698,8 +1698,9 @@ main, .footer {
     font: 600 11px/1.4 "Poppins", sans-serif;
 }
 
-#effectHint.is-hidden {
-    display: none;
+#effectHint.is-hidden,
+html.is-mobile-device #effectHint {
+    display: none !important;
 }
 
 @media (max-width: 560px) {
