@@ -11,6 +11,16 @@
 (() => {
   "use strict";
 
+  // Do not run the reconstruction effect on phones or tablets.
+  // Keep desktop touch-screen laptops enabled unless the browser identifies
+  // itself as a mobile device (including iPadOS desktop-mode user agents).
+  const isMobileDevice =
+    (navigator.userAgentData && navigator.userAgentData.mobile === true) ||
+    /Android|iPhone|iPod|iPad|Mobile/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+  if (isMobileDevice) return;
+
   const KEY = "__swarmRebuild";
   if (window[KEY]) {
     window[KEY].toggle();
