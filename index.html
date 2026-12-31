@@ -3,6 +3,17 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script>
+        (function () {
+            var isMobileDevice =
+                (navigator.userAgentData && navigator.userAgentData.mobile === true) ||
+                /Android|iPhone|iPod|iPad|Mobile/i.test(navigator.userAgent) ||
+                (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+            if (isMobileDevice) {
+                document.documentElement.classList.add("is-mobile-device");
+            }
+        })();
+    </script>
     <meta name="description" content="Sahil Sayankar - Computer Science Engineering Student, Android Developer and Java Programmer.">
     <title>Sahil Sayankar | Portfolio</title>
 
