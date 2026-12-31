@@ -7,6 +7,14 @@
 
 document.addEventListener("DOMContentLoaded", () => {
 
+    /* ---------- DEVICE DETECTION ---------- */
+    const isMobileDevice =
+        (navigator.userAgentData && navigator.userAgentData.mobile === true) ||
+        /Android|iPhone|iPod|iPad|Mobile/i.test(navigator.userAgent) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+    document.documentElement.classList.toggle("is-mobile-device", isMobileDevice);
+
     /* ---------- ENABLE SCROLL-REVEAL STYLES ---------- */
     document.documentElement.classList.add("js-ready");
 
@@ -82,8 +90,8 @@ document.addEventListener("DOMContentLoaded", () => {
     );
 
     let pendingNavTarget = null;
-    let pendingNavTimer = null;
     let navUpdatePending = false;
+    let navSettleTimer = null;
 
     function setActiveNav(sectionId) {
         navItems.forEach(link => {
@@ -98,45 +106,13 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    function updateActiveNav() {
-        if (!pageSections.length) return;
+    function getSectionAtActivationLine() {
+        if (!pageSections.length) return null;
 
         const activationLine = 110;
         const pageAtBottom =
             window.innerHeight + window.scrollY >=
             document.documentElement.scrollHeight - 3;
-
-        // While a clicked anchor is being smoothly scrolled into position,
-        // keep its tab active instead of switching back to the previous tab.
-        if (pendingNavTarget) {
-            const pendingSection = document.getElementById(pendingNavTarget);
-            const pendingRect = pendingSection
-                ? pendingSection.getBoundingClientRect()
-                : null;
-
-            const targetReached =
-                pendingRect &&
-                pendingRect.top <= activationLine &&
-                pendingRect.bottom > activationLine;
-
-            const lastSection = pageSections[pageSections.length - 1];
-            const lastSectionReached =
-                pageAtBottom && pendingSection === lastSection;
-
-            if (targetReached || lastSectionReached) {
-                setActiveNav(pendingNavTarget);
-                pendingNavTarget = null;
-
-                if (pendingNavTimer) {
-                    window.clearTimeout(pendingNavTimer);
-                    pendingNavTimer = null;
-                }
-                return;
-            }
-
-            // Do not let intermediate scroll positions undo the user's click.
-            return;
-        }
 
         let activeSection = pageSections[0];
 
@@ -152,7 +128,19 @@ document.addEventListener("DOMContentLoaded", () => {
             activeSection = pageSections[pageSections.length - 1];
         }
 
-        setActiveNav(activeSection.id);
+        return activeSection;
+    }
+
+    function updateActiveNav() {
+        if (!pageSections.length) return;
+
+        // While a clicked navigation target is scrolling into view, keep the
+        // clicked item locked. Do not let intermediate scroll positions
+        // overwrite it, especially during reverse/random mobile navigation.
+        if (pendingNavTarget) return;
+
+        const activeSection = getSectionAtActivationLine();
+        if (activeSection) setActiveNav(activeSection.id);
     }
 
     function requestNavUpdate() {
@@ -165,6 +153,22 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
+    function finishPendingNav() {
+        if (!pendingNavTarget) return;
+
+        const completedTarget = pendingNavTarget;
+        pendingNavTarget = null;
+
+        if (navSettleTimer) {
+            window.clearTimeout(navSettleTimer);
+            navSettleTimer = null;
+        }
+
+        // The clicked tab wins when the smooth scroll finishes. This avoids
+        // the scroll-spy selecting an adjacent section on short/mobile layouts.
+        setActiveNav(completedTarget);
+    }
+
     navItems.forEach(link => {
         link.addEventListener("click", () => {
             const targetId = link.getAttribute("href").slice(1);
@@ -175,41 +179,53 @@ document.addEventListener("DOMContentLoaded", () => {
             pendingNavTarget = targetId;
             setActiveNav(targetId);
 
-            if (pendingNavTimer) {
-                window.clearTimeout(pendingNavTimer);
+            if (navSettleTimer) {
+                window.clearTimeout(navSettleTimer);
+                navSettleTimer = null;
             }
 
-            // Safety fallback: resume scroll-based highlighting if scrolling
-            // is interrupted or the browser does not complete smooth scrolling.
-            pendingNavTimer = window.setTimeout(() => {
-                pendingNavTarget = null;
-                pendingNavTimer = null;
-                updateActiveNav();
-            }, 2500);
+            // Handles a click that does not produce a scroll event (e.g. the
+            // target is already at the current scroll position).
+            navSettleTimer = window.setTimeout(finishPendingNav, 300);
         });
     });
 
-    // Manual user scroll cancels a pending click target and resumes scroll-spy.
+    // Finish after the browser reports that smooth scrolling has ended.
+    // The debounce is a fallback for browsers without scrollend support.
+    window.addEventListener("scroll", () => {
+        if (!pendingNavTarget) {
+            requestNavUpdate();
+            return;
+        }
+
+        if (navSettleTimer) window.clearTimeout(navSettleTimer);
+        navSettleTimer = window.setTimeout(finishPendingNav, 220);
+    }, { passive: true });
+
+    if ("onscrollend" in window) {
+        window.addEventListener("scrollend", finishPendingNav, { passive: true });
+    }
+
+    // A deliberate user-initiated scroll cancels the clicked-tab lock.
     const cancelPendingNav = () => {
         if (!pendingNavTarget) return;
 
         pendingNavTarget = null;
-        if (pendingNavTimer) {
-            window.clearTimeout(pendingNavTimer);
-            pendingNavTimer = null;
+        if (navSettleTimer) {
+            window.clearTimeout(navSettleTimer);
+            navSettleTimer = null;
         }
         requestNavUpdate();
     };
 
     window.addEventListener("wheel", cancelPendingNav, { passive: true });
-    window.addEventListener("touchstart", cancelPendingNav, { passive: true });
+    window.addEventListener("touchmove", cancelPendingNav, { passive: true });
     window.addEventListener("keydown", event => {
         if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) {
             cancelPendingNav();
         }
     });
 
-    window.addEventListener("scroll", requestNavUpdate, { passive: true });
     window.addEventListener("resize", requestNavUpdate);
     window.addEventListener("load", requestNavUpdate, { once: true });
     updateActiveNav();
@@ -408,21 +424,26 @@ document.addEventListener("DOMContentLoaded", () => {
     const effectHint = document.getElementById("effectHint");
     let swarmEffectStopped = false;
 
-    window.addEventListener("keydown", (event) => {
-        if (event.key !== "Escape" || swarmEffectStopped) return;
+    if (isMobileDevice) {
+        // Mobile devices show the normal portfolio only; no effect or hint.
+        if (effectHint) effectHint.classList.add("is-hidden");
+    } else {
+        window.addEventListener("keydown", (event) => {
+            if (event.key !== "Escape" || swarmEffectStopped) return;
 
-        const swarm = window.__swarmRebuild;
-        if (swarm && typeof swarm.stop === "function") {
-            event.preventDefault();
-            swarmEffectStopped = true;
+            const swarm = window.__swarmRebuild;
+            if (swarm && typeof swarm.stop === "function") {
+                event.preventDefault();
+                swarmEffectStopped = true;
 
-            // Hide the instruction permanently for this page visit before stopping.
-            if (effectHint) effectHint.classList.add("is-hidden");
+                // Hide the instruction permanently for this page visit before stopping.
+                if (effectHint) effectHint.classList.add("is-hidden");
 
-            // Reveal the original portfolio and restore normal interaction/scrolling.
-            swarm.stop(false);
-        }
-    }, true);
+                // Reveal the original portfolio and restore normal interaction/scrolling.
+                swarm.stop(false);
+            }
+        }, true);
+    }
 
 });
 
